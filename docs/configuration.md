@@ -213,6 +213,7 @@ During each window, tgwatch writes the HTML report to `reports_dir`, uploads tha
 
 Field | Description | Default
 ----- | ----------- | -------
+`template` | Layout for individual messages forwarded to the control chat: `"normal"` (sender, time, content), `"minimal"` (sender/content first line, time second line), or `"compact"` (sender/content only, e.g. `Alice:Hello`). Applies to both interval and realtime push modes. | `"normal"`
 `show_ids` | Whether control-chat pushes append `(ID)` to aliases/usernames. | `true`
 `time_format` | Timestamp format for control-chat pushes (`strftime` syntax). In GUI, this field is a structured builder with dropdowns for year, month, day, hour, minute, second, date separator, and timezone display; existing non-builder formats are preserved as custom values with a raw text fallback. | `%Y.%m.%d %H:%M:%S (%Z)`
 `language` | Language for push messages: `"auto"` (detect from system locale), `"zh"`, or `"en"`. Also used by the GUI. | `"auto"`

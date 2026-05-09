@@ -159,6 +159,53 @@ def test_minimal_template_respects_show_ids_on(tmp_path: Path):
     assert out.startswith("<b>Alice (111)</b>: Hello world")
 
 
+def test_compact_template_basic_without_ids(tmp_path: Path):
+    base = build_config(tmp_path)
+    cfg = replace(
+        base,
+        display=replace(base.display, template="compact", show_ids=False),
+    )
+    msg = _make_message(text="Hello world")
+    out = _format_control_message(msg, cfg, cfg.targets[0])
+    assert out == "<b>Alice</b>:Hello world"
+    assert "Time:" not in out
+    assert "MSG" not in out
+    assert "<b>Content:</b>" not in out
+
+
+def test_compact_template_respects_show_ids_on(tmp_path: Path):
+    cfg = _set_template(build_config(tmp_path), "compact")
+    msg = _make_message(text="Hello world")
+    out = _format_control_message(msg, cfg, cfg.targets[0])
+    assert out.split("\n")[0] == "<b>Alice (111)</b>:Hello world"
+
+
+def test_compact_template_escapes_label_and_body(tmp_path: Path):
+    base = build_config(tmp_path)
+    target = replace(
+        base.targets[0],
+        tracked_user_aliases=MappingProxyType({111: "A<li>ce", 222: "Bob"}),
+    )
+    cfg = replace(
+        base,
+        targets=(target,),
+        target_by_chat_id=MappingProxyType({target.target_chat_id: target}),
+        target_by_name=MappingProxyType({target.name: target}),
+        targets_by_control=MappingProxyType({"default": (target,)}),
+        display=replace(base.display, template="compact", show_ids=False),
+    )
+    msg = _make_message(text="<trade>&")
+    out = _format_control_message(msg, cfg, target)
+    assert out == "<b>A&lt;li&gt;ce</b>:&lt;trade&gt;&amp;"
+
+
+def test_compact_template_empty_body(tmp_path: Path):
+    cfg = _set_template(build_config(tmp_path), "compact")
+    msg = _make_message(text=None)
+    out = _format_control_message(msg, cfg, cfg.targets[0])
+    assert out == "<b>Alice (111)</b>:<i>no text</i>"
+
+
 def test_minimal_template_with_attachments(tmp_path: Path):
     cfg = _set_template(build_config(tmp_path), "minimal")
     media = [
@@ -217,6 +264,7 @@ def test_display_config_template_invalid_rejected():
         _parse_display({"show_ids": True, "time_format": "%H:%M:%S", "language": "auto", "template": "fancy"})
     assert "display.template" in str(exc.value)
     assert "normal" in str(exc.value) and "minimal" in str(exc.value)
+    assert "compact" in str(exc.value)
 
 
 def test_display_config_template_legacy_missing_key_defaults_to_normal():
@@ -229,4 +277,5 @@ def test_display_config_template_legacy_missing_key_defaults_to_normal():
 def test_display_config_valid_templates_constant_has_both():
     assert "normal" in VALID_DISPLAY_TEMPLATES
     assert "minimal" in VALID_DISPLAY_TEMPLATES
-    assert len(VALID_DISPLAY_TEMPLATES) == 2
+    assert "compact" in VALID_DISPLAY_TEMPLATES
+    assert len(VALID_DISPLAY_TEMPLATES) == 3

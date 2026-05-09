@@ -15,7 +15,7 @@ from html import escape
 from pathlib import Path
 from typing import Awaitable, Callable, Sequence, TypeVar
 
-from telethon import TelegramClient, events, errors
+from telethon import TelegramClient, events, errors, functions, types
 from telethon.sessions import SQLiteSession
 from telethon.tl.custom import message as custom_message
 
@@ -88,6 +88,17 @@ class _WalSqliteSession(SQLiteSession):
             self._conn.execute("PRAGMA busy_timeout = 5000")
             self._wal_set = True
         return c
+
+
+@dataclass(frozen=True)
+class _ForumTopicReply:
+    topic_id: int
+
+    def to_input_reply(self, *, include_top: bool = True) -> types.InputReplyToMessage:
+        return types.InputReplyToMessage(
+            reply_to_msg_id=self.topic_id,
+            top_msg_id=(self.topic_id if include_top else None),
+        )
 
 
 def _resolve_once_targets(config: Config, selector: str | None) -> tuple[TargetGroupConfig, ...]:
@@ -1612,7 +1623,7 @@ async def _send_media_for_message(
     message: DbMessage,
     config: Config,
     target: TargetGroupConfig,
-    reply_to: int | None,
+    reply_to: int | _ForumTopicReply | None,
     *,
     fallback_client: TelegramClient | None = None,
 ) -> None:
@@ -1661,6 +1672,12 @@ def _format_head_minimal(label_html: str, time_line: str, body_html: str) -> lis
     ]
 
 
+def _format_head_compact(label_html: str, body_html: str) -> list[str]:
+    return [
+        f"{label_html}:{body_html}",
+    ]
+
+
 def _format_control_message(
     message: DbMessage,
     config: Config,
@@ -1677,7 +1694,9 @@ def _format_control_message(
     label_html = f"<b>{escape(label)}</b>"
     time_line = f"Time: {escape(local_ts)} — {msg_label}"
     body_html = escape(message.text) if message.text else "<i>no text</i>"
-    if config.display.template == "minimal":
+    if config.display.template == "compact":
+        lines = _format_head_compact(label_html, body_html)
+    elif config.display.template == "minimal":
         lines = _format_head_minimal(label_html, time_line, body_html)
     else:
         lines = _format_head_normal(label_html, time_line, body_html)
@@ -1703,13 +1722,13 @@ def _topic_reply_id_for_message(
     control: ControlGroupConfig,
     target_chat_id: int,
     message: DbMessage,
-) -> int | None:
+) -> _ForumTopicReply | None:
     if not (control.is_forum and control.topic_routing_enabled):
         return None
     topic_id = control.topic_target_map.get(target_chat_id, {}).get(message.sender_id)
     if not topic_id or topic_id == 1:
         return None
-    return topic_id
+    return _ForumTopicReply(topic_id)
 
 
 def _topic_routing_enabled(control: ControlGroupConfig) -> bool:
@@ -1718,11 +1737,11 @@ def _topic_routing_enabled(control: ControlGroupConfig) -> bool:
 
 def _topic_reply_id_for_user(
     control: ControlGroupConfig, target_chat_id: int, user_id: int
-) -> int | None:
+) -> _ForumTopicReply | None:
     topic_id = control.topic_target_map.get(target_chat_id, {}).get(user_id)
     if not topic_id or topic_id == 1:
         return None
-    return topic_id
+    return _ForumTopicReply(topic_id)
 
 
 async def _send_topic_reports(
@@ -1880,6 +1899,19 @@ async def _send_with_backoff(
     **kwargs,
 ) -> None:
     target = await _resolve_entity(client, entity)
+    reply_to = kwargs.get("reply_to")
+    if isinstance(reply_to, _ForumTopicReply):
+        kwargs = dict(kwargs)
+        kwargs.pop("reply_to", None)
+        await _send_forum_topic_message(
+            client,
+            target,
+            message,
+            reply_to,
+            on_flood_wait=on_flood_wait,
+            **kwargs,
+        )
+        return
     await _with_floodwait(client.send_message, target, message, on_flood_wait=on_flood_wait, **kwargs)
 
 
@@ -1891,7 +1923,269 @@ async def _send_file_with_backoff(
     **kwargs,
 ) -> None:
     target = await _resolve_entity(client, entity)
+    reply_to = kwargs.get("reply_to")
+    if isinstance(reply_to, _ForumTopicReply):
+        kwargs = dict(kwargs)
+        kwargs.pop("reply_to", None)
+        await _send_forum_topic_file(
+            client,
+            target,
+            file_path,
+            reply_to,
+            on_flood_wait=on_flood_wait,
+            **kwargs,
+        )
+        return
     await _with_floodwait(client.send_file, target, file=file_path, on_flood_wait=on_flood_wait, **kwargs)
+
+
+async def _send_forum_topic_message(
+    client: TelegramClient,
+    target: object,
+    message: str,
+    reply_to: _ForumTopicReply,
+    on_flood_wait: Callable[[int], float] | None = None,
+    **kwargs,
+) -> None:
+    kwargs = dict(kwargs)
+    kwargs.pop("reply_to", None)
+    parse_mode = kwargs.pop("parse_mode", ())
+    link_preview = kwargs.pop("link_preview", True)
+    buttons = kwargs.pop("buttons", None)
+    silent = kwargs.pop("silent", None)
+    background = kwargs.pop("background", None)
+    clear_draft = kwargs.pop("clear_draft", False)
+    schedule = kwargs.pop("schedule", None)
+    send_as = kwargs.pop("send_as", None)
+    effect = kwargs.pop("message_effect_id", None)
+    if kwargs:
+        await _with_floodwait(
+            client.send_message,
+            target,
+            message,
+            reply_to=reply_to.topic_id,
+            on_flood_wait=on_flood_wait,
+            parse_mode=parse_mode,
+            link_preview=link_preview,
+            buttons=buttons,
+            silent=silent,
+            background=background,
+            clear_draft=clear_draft,
+            schedule=schedule,
+            send_as=send_as,
+            message_effect_id=effect,
+            **kwargs,
+        )
+        return
+    text, entities = await client._parse_message_text(message, parse_mode)
+    send_as_entity = await client.get_input_entity(send_as) if send_as else None
+
+    def build_request(*, include_top: bool) -> functions.messages.SendMessageRequest:
+        return functions.messages.SendMessageRequest(
+            peer=target,
+            message=text,
+            entities=entities,
+            no_webpage=not link_preview,
+            reply_to=reply_to.to_input_reply(include_top=include_top),
+            reply_markup=client.build_reply_markup(buttons),
+            silent=silent,
+            background=background,
+            clear_draft=clear_draft,
+            schedule_date=schedule,
+            send_as=send_as_entity,
+            effect=effect,
+        )
+
+    request = build_request(include_top=True)
+    try:
+        await _with_floodwait(client, request, on_flood_wait=on_flood_wait)
+        return
+    except Exception as exc:
+        logger.warning(
+            "Explicit forum topic send failed for topic %s; retrying without top_msg_id: %s",
+            reply_to.topic_id,
+            exc,
+        )
+    request = build_request(include_top=False)
+    try:
+        await _with_floodwait(client, request, on_flood_wait=on_flood_wait)
+        return
+    except Exception as exc:
+        logger.warning(
+            "Forum topic raw send failed for topic %s; retrying via high-level send_message: %s",
+            reply_to.topic_id,
+            exc,
+        )
+    await _with_floodwait(
+        client.send_message,
+        target,
+        message,
+        reply_to=reply_to.topic_id,
+        on_flood_wait=on_flood_wait,
+        parse_mode=parse_mode,
+        link_preview=link_preview,
+        buttons=buttons,
+        silent=silent,
+        background=background,
+        clear_draft=clear_draft,
+        schedule=schedule,
+        send_as=send_as,
+        message_effect_id=effect,
+    )
+
+
+async def _send_forum_topic_file(
+    client: TelegramClient,
+    target: object,
+    file_path: Path,
+    reply_to: _ForumTopicReply,
+    on_flood_wait: Callable[[int], float] | None = None,
+    **kwargs,
+) -> None:
+    kwargs = dict(kwargs)
+    kwargs.pop("reply_to", None)
+    caption = kwargs.pop("caption", None)
+    parse_mode = kwargs.pop("parse_mode", ())
+    formatting_entities = kwargs.pop("formatting_entities", None)
+    force_document = kwargs.pop("force_document", False)
+    mime_type = kwargs.pop("mime_type", None)
+    file_size = kwargs.pop("file_size", None)
+    progress_callback = kwargs.pop("progress_callback", None)
+    attributes = kwargs.pop("attributes", None)
+    thumb = kwargs.pop("thumb", None)
+    allow_cache = kwargs.pop("allow_cache", True)
+    voice_note = kwargs.pop("voice_note", False)
+    video_note = kwargs.pop("video_note", False)
+    supports_streaming = kwargs.pop("supports_streaming", False)
+    ttl = kwargs.pop("ttl", None)
+    nosound_video = kwargs.pop("nosound_video", None)
+    buttons = kwargs.pop("buttons", None)
+    silent = kwargs.pop("silent", None)
+    background = kwargs.pop("background", None)
+    clear_draft = kwargs.pop("clear_draft", False)
+    schedule = kwargs.pop("schedule", None)
+    send_as = kwargs.pop("send_as", None)
+    effect = kwargs.pop("message_effect_id", None)
+    if kwargs:
+        await _with_floodwait(
+            client.send_file,
+            target,
+            file=file_path,
+            reply_to=reply_to.topic_id,
+            caption=caption,
+            parse_mode=parse_mode,
+            formatting_entities=formatting_entities,
+            force_document=force_document,
+            mime_type=mime_type,
+            file_size=file_size,
+            progress_callback=progress_callback,
+            attributes=attributes,
+            thumb=thumb,
+            allow_cache=allow_cache,
+            voice_note=voice_note,
+            video_note=video_note,
+            supports_streaming=supports_streaming,
+            ttl=ttl,
+            nosound_video=nosound_video,
+            buttons=buttons,
+            silent=silent,
+            background=background,
+            clear_draft=clear_draft,
+            schedule=schedule,
+            send_as=send_as,
+            message_effect_id=effect,
+            on_flood_wait=on_flood_wait,
+            **kwargs,
+        )
+        return
+    if formatting_entities:
+        caption_entities = formatting_entities
+    else:
+        caption, caption_entities = await client._parse_message_text(caption, parse_mode)
+    _, media, _ = await client._file_to_media(
+        file_path,
+        force_document=force_document,
+        mime_type=mime_type,
+        file_size=file_size,
+        progress_callback=progress_callback,
+        attributes=attributes,
+        allow_cache=allow_cache,
+        thumb=thumb,
+        voice_note=voice_note,
+        video_note=video_note,
+        supports_streaming=supports_streaming,
+        ttl=ttl,
+        nosound_video=nosound_video,
+    )
+    if not media:
+        raise TypeError(f"Cannot use {file_path!r} as file")
+    send_as_entity = await client.get_input_entity(send_as) if send_as else None
+
+    def build_request(*, include_top: bool) -> functions.messages.SendMediaRequest:
+        return functions.messages.SendMediaRequest(
+            target,
+            media,
+            reply_to=reply_to.to_input_reply(include_top=include_top),
+            message=caption,
+            entities=caption_entities,
+            reply_markup=client.build_reply_markup(buttons),
+            silent=silent,
+            schedule_date=schedule,
+            clear_draft=clear_draft,
+            background=background,
+            send_as=send_as_entity,
+            effect=effect,
+        )
+
+    request = build_request(include_top=True)
+    try:
+        await _with_floodwait(client, request, on_flood_wait=on_flood_wait)
+        return
+    except Exception as exc:
+        logger.warning(
+            "Explicit forum topic file send failed for topic %s; retrying without top_msg_id: %s",
+            reply_to.topic_id,
+            exc,
+        )
+    request = build_request(include_top=False)
+    try:
+        await _with_floodwait(client, request, on_flood_wait=on_flood_wait)
+        return
+    except Exception as exc:
+        logger.warning(
+            "Forum topic raw file send failed for topic %s; retrying via high-level send_file: %s",
+            reply_to.topic_id,
+            exc,
+        )
+    await _with_floodwait(
+        client.send_file,
+        target,
+        file=file_path,
+        reply_to=reply_to.topic_id,
+        caption=caption,
+        parse_mode=parse_mode,
+        formatting_entities=formatting_entities,
+        force_document=force_document,
+        mime_type=mime_type,
+        file_size=file_size,
+        progress_callback=progress_callback,
+        attributes=attributes,
+        thumb=thumb,
+        allow_cache=allow_cache,
+        voice_note=voice_note,
+        video_note=video_note,
+        supports_streaming=supports_streaming,
+        ttl=ttl,
+        nosound_video=nosound_video,
+        buttons=buttons,
+        silent=silent,
+        background=background,
+        clear_draft=clear_draft,
+        schedule=schedule,
+        send_as=send_as,
+        message_effect_id=effect,
+        on_flood_wait=on_flood_wait,
+    )
 
 
 async def _send_message_with_fallback(

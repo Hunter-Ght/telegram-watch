@@ -72,7 +72,7 @@ class ReportingConfig:
     retention_days: int
 
 
-VALID_DISPLAY_TEMPLATES = ("normal", "minimal")
+VALID_DISPLAY_TEMPLATES = ("normal", "minimal", "compact")
 
 
 @dataclass(frozen=True)
@@ -80,7 +80,7 @@ class DisplayConfig:
     show_ids: bool
     time_format: str
     language: str  # "auto" | "zh" | "en"
-    template: str = "normal"  # "normal" | "minimal"
+    template: str = "normal"  # "normal" | "minimal" | "compact"
 
 
 @dataclass(frozen=True)

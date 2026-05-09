@@ -625,8 +625,10 @@ const _i18n = {
     template: "Template",
     templateNormal: "Normal",
     templateMinimal: "Minimal",
+    templateCompact: "Compact",
     templateNormalDesc: "Sender, time, and content on separate lines (default).",
     templateMinimalDesc: "Sender and content on one line; time on the second line.",
+    templateCompactDesc: "Sender and content only, as Alias:content.",
     templatePreview: "Preview",
     messageFieldsSection: "Message Fields",
     languageSection: "Language",
@@ -798,8 +800,10 @@ const _i18n = {
     template: "模板",
     templateNormal: "标准",
     templateMinimal: "极简",
+    templateCompact: "简洁",
     templateNormalDesc: "发送者、时间、正文分行显示（默认）。",
     templateMinimalDesc: "发送者与正文同行显示，时间置于第二行。",
+    templateCompactDesc: "仅显示发送者与正文，格式为 昵称:正文。",
     templatePreview: "预览",
     messageFieldsSection: "消息字段",
     languageSection: "语言",
@@ -1157,7 +1161,9 @@ function buildTemplatePreview(template, showIds) {
   const boxCSS = "font-family: var(--mono, ui-monospace, monospace); font-size: 13px; padding: 12px; border-radius: 6px; border: 1px solid var(--border, #ddd); background: var(--code-bg, #fafafa); line-height: 1.6; margin-top: 12px;";
   const quoteCSS = "border-left: 3px solid var(--muted, #bbb); padding-left: 8px; margin: 4px 0; color: var(--muted, #666);";
   let html;
-  if (template === "minimal") {
+  if (template === "compact") {
+    html = '<strong>' + esc(sender) + '</strong>:' + esc(body);
+  } else if (template === "minimal") {
     html = '<strong>' + esc(sender) + '</strong>: ' + esc(body)
          + '<br>Time: ' + esc(time) + ' \u2014 ' + esc(msg)
          + '<div style="' + quoteCSS + '">\u21a9 Reply to ' + esc(reply) + ' at ' + esc(time) + '</div>'
@@ -1823,10 +1829,11 @@ function render() {
         <div class="field">
           <label>${t("template")}</label>
           <select data-field="display.template">
-            <option value="normal" ${data.display.template !== "minimal" ? "selected" : ""}>${t("templateNormal")}</option>
+            <option value="normal" ${data.display.template === "normal" ? "selected" : ""}>${t("templateNormal")}</option>
             <option value="minimal" ${data.display.template === "minimal" ? "selected" : ""}>${t("templateMinimal")}</option>
+            <option value="compact" ${data.display.template === "compact" ? "selected" : ""}>${t("templateCompact")}</option>
           </select>
-          <small>${data.display.template === "minimal" ? t("templateMinimalDesc") : t("templateNormalDesc")}</small>
+          <small>${data.display.template === "compact" ? t("templateCompactDesc") : (data.display.template === "minimal" ? t("templateMinimalDesc") : t("templateNormalDesc"))}</small>
         </div>
       </div>
       <label style="font-weight:600;margin-top:12px;display:block;">${t("templatePreview")}</label>

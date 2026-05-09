@@ -9,6 +9,7 @@ from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 
 import pytest
+from telethon import functions, types
 
 from telegram_watch import runner
 from telegram_watch.config import (
@@ -178,7 +179,12 @@ def test_topic_reply_id_for_message_respects_control_group():
         replied_text=None,
         media=[],
     )
-    assert runner._topic_reply_id_for_message(control, -123, message) == 9001
+    reply_to = runner._topic_reply_id_for_message(control, -123, message)
+    assert reply_to is not None
+    assert reply_to.topic_id == 9001
+    input_reply = reply_to.to_input_reply()
+    assert input_reply.reply_to_msg_id == 9001
+    assert input_reply.top_msg_id == 9001
 
     control_no_map = ControlGroupConfig(
         key="alt",
@@ -188,6 +194,179 @@ def test_topic_reply_id_for_message_respects_control_group():
         topic_target_map=MappingProxyType({}),
     )
     assert runner._topic_reply_id_for_message(control_no_map, -123, message) is None
+
+
+@pytest.mark.asyncio
+async def test_forum_topic_message_uses_explicit_input_reply(monkeypatch):
+    sent = {}
+
+    async def fake_with_floodwait(func, *args, **kwargs):
+        sent["func"] = func
+        sent["args"] = args
+        sent["kwargs"] = kwargs
+
+    class Client:
+        async def _parse_message_text(self, message, parse_mode):
+            assert parse_mode == "html"
+            return message, [types.MessageEntityBold(offset=0, length=4)]
+
+        def build_reply_markup(self, buttons):
+            assert buttons is None
+            return None
+
+        async def get_input_entity(self, entity):
+            raise AssertionError("send_as should not be resolved for this test")
+
+    monkeypatch.setattr(runner, "_with_floodwait", fake_with_floodwait)
+
+    await runner._send_forum_topic_message(
+        Client(),
+        object(),
+        "<b>hello</b>",
+        runner._ForumTopicReply(9001),
+        parse_mode="html",
+    )
+
+    request = sent["args"][0]
+    assert isinstance(request, functions.messages.SendMessageRequest)
+    assert request.reply_to.reply_to_msg_id == 9001
+    assert request.reply_to.top_msg_id == 9001
+
+
+@pytest.mark.asyncio
+async def test_forum_topic_message_retries_without_top_then_high_level(monkeypatch):
+    calls = []
+
+    async def fake_with_floodwait(func, *args, **kwargs):
+        calls.append((func, args, kwargs))
+        if len(calls) < 3:
+            raise RuntimeError(f"fail {len(calls)}")
+
+    class Client:
+        async def _parse_message_text(self, message, parse_mode):
+            return message, []
+
+        def build_reply_markup(self, buttons):
+            return None
+
+        async def get_input_entity(self, entity):
+            raise AssertionError("send_as should not be resolved for this test")
+
+        async def send_message(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(runner, "_with_floodwait", fake_with_floodwait)
+
+    await runner._send_forum_topic_message(
+        Client(),
+        object(),
+        "hello",
+        runner._ForumTopicReply(9001),
+    )
+
+    first_request = calls[0][1][0]
+    second_request = calls[1][1][0]
+    assert first_request.reply_to.top_msg_id == 9001
+    assert second_request.reply_to.top_msg_id is None
+    assert calls[2][2]["reply_to"] == 9001
+
+
+@pytest.mark.asyncio
+async def test_send_with_backoff_pops_forum_reply_from_kwargs(monkeypatch):
+    sent = {}
+
+    async def fake_resolve_entity(client, entity):
+        return object()
+
+    async def fake_send_forum_topic_message(client, target, message, reply_to, **kwargs):
+        sent["message"] = message
+        sent["reply_to"] = reply_to
+        sent["kwargs"] = kwargs
+
+    monkeypatch.setattr(runner, "_resolve_entity", fake_resolve_entity)
+    monkeypatch.setattr(runner, "_send_forum_topic_message", fake_send_forum_topic_message)
+
+    await runner._send_with_backoff(
+        object(),
+        -100123,
+        "hello",
+        reply_to=runner._ForumTopicReply(9001),
+        parse_mode="html",
+    )
+
+    assert sent["message"] == "hello"
+    assert sent["reply_to"].topic_id == 9001
+    assert "reply_to" not in sent["kwargs"]
+    assert sent["kwargs"]["parse_mode"] == "html"
+
+
+@pytest.mark.asyncio
+async def test_forum_topic_file_uses_explicit_input_reply(monkeypatch, tmp_path: Path):
+    sent = {}
+
+    async def fake_with_floodwait(func, *args, **kwargs):
+        sent["func"] = func
+        sent["args"] = args
+        sent["kwargs"] = kwargs
+
+    class Client:
+        async def _parse_message_text(self, message, parse_mode):
+            return message, []
+
+        async def _file_to_media(self, *args, **kwargs):
+            return None, object(), False
+
+        def build_reply_markup(self, buttons):
+            return None
+
+        async def get_input_entity(self, entity):
+            raise AssertionError("send_as should not be resolved for this test")
+
+    monkeypatch.setattr(runner, "_with_floodwait", fake_with_floodwait)
+
+    report_path = tmp_path / "index.html"
+    await runner._send_forum_topic_file(
+        Client(),
+        object(),
+        report_path,
+        runner._ForumTopicReply(9001),
+        caption="Report",
+    )
+
+    request = sent["args"][0]
+    assert isinstance(request, functions.messages.SendMediaRequest)
+    assert request.reply_to.reply_to_msg_id == 9001
+    assert request.reply_to.top_msg_id == 9001
+
+
+@pytest.mark.asyncio
+async def test_send_file_with_backoff_pops_forum_reply_from_kwargs(monkeypatch, tmp_path: Path):
+    sent = {}
+
+    async def fake_resolve_entity(client, entity):
+        return object()
+
+    async def fake_send_forum_topic_file(client, target, file_path, reply_to, **kwargs):
+        sent["file_path"] = file_path
+        sent["reply_to"] = reply_to
+        sent["kwargs"] = kwargs
+
+    monkeypatch.setattr(runner, "_resolve_entity", fake_resolve_entity)
+    monkeypatch.setattr(runner, "_send_forum_topic_file", fake_send_forum_topic_file)
+
+    report_path = tmp_path / "index.html"
+    await runner._send_file_with_backoff(
+        object(),
+        -100123,
+        report_path,
+        reply_to=runner._ForumTopicReply(9001),
+        caption="Report",
+    )
+
+    assert sent["file_path"] == report_path
+    assert sent["reply_to"].topic_id == 9001
+    assert "reply_to" not in sent["kwargs"]
+    assert sent["kwargs"]["caption"] == "Report"
 
 
 def test_is_explicit_reply_non_forum_reply_is_true():
