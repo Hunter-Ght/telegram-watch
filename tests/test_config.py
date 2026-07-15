@@ -104,6 +104,7 @@ def test_load_config_resolves_relative_paths(tmp_path):
     assert config.telegram.session_file.is_absolute()
     assert config.sender is not None
     assert config.sender.session_file.is_absolute()
+    assert config.notifications.heartbeat_interval_hours == 0
 
 
 def test_missing_fields_raise(tmp_path):

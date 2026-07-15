@@ -428,6 +428,16 @@ def test_validate_payload_unknown_template_falls_back_to_normal() -> None:
     assert normalized["display"]["template"] == "normal"
 
 
+def test_validate_payload_preserves_disabled_heartbeat() -> None:
+    payload = _minimal_valid_payload()
+    payload["notifications"]["heartbeat_interval_hours"] = "0"
+
+    errors, normalized = _validate_payload(payload, {})
+
+    assert not errors
+    assert normalized["notifications"]["heartbeat_interval_hours"] == 0
+
+
 def test_validate_payload_missing_template_defaults_to_normal() -> None:
     payload = _minimal_valid_payload()
     assert "template" not in payload["display"]
@@ -469,7 +479,7 @@ def test_render_toml_writes_display_template() -> None:
             "language": "auto",
             "template": "minimal",
         },
-        "notifications": {"bark_key": "", "heartbeat_interval_hours": 2, "check_updates": True},
+        "notifications": {"bark_key": "", "heartbeat_interval_hours": 0, "check_updates": True},
     }
 
     toml_text = _render_toml(normalized, {})

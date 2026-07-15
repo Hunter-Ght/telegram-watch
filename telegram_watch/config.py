@@ -86,7 +86,7 @@ class DisplayConfig:
 @dataclass(frozen=True)
 class NotificationConfig:
     bark_key: str | None
-    heartbeat_interval_hours: int  # 0 = disabled, 1-24, default 2
+    heartbeat_interval_hours: int  # 0 = disabled, 1-24, default 0
     check_updates: bool  # default True
 
 
@@ -641,7 +641,7 @@ def _parse_notifications(raw: dict[str, Any]) -> NotificationConfig:
         if not bark_key:
             bark_key = None
     heartbeat = _require_int(
-        raw.get("heartbeat_interval_hours", 2),
+        raw.get("heartbeat_interval_hours", 0),
         "notifications.heartbeat_interval_hours",
     )
     if heartbeat < 0 or heartbeat > 24:

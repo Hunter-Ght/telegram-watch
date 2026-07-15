@@ -1893,7 +1893,7 @@ function render() {
         </div>
         <div class="field">
           <label>${t("heartbeatInterval")}</label>
-          <input type="number" data-field="notifications.heartbeat_interval_hours" value="${data.notifications.heartbeat_interval_hours}" placeholder="2" min="0" max="24" />
+          <input type="number" data-field="notifications.heartbeat_interval_hours" value="${data.notifications.heartbeat_interval_hours}" placeholder="0" min="0" max="24" />
           <small>${t("heartbeatIntervalHelp")}</small>
         </div>
         <div class="field">
@@ -2969,7 +2969,7 @@ def _normalize_config(raw: dict[str, Any]) -> dict[str, Any]:
         "display_time_format_units": _TIME_FORMAT_UNITS,
         "notifications": {
             "bark_key": notifications.get("bark_key", ""),
-            "heartbeat_interval_hours": notifications.get("heartbeat_interval_hours", 2),
+            "heartbeat_interval_hours": notifications.get("heartbeat_interval_hours", 0),
             "check_updates": notifications.get("check_updates", True),
         },
         "realtime": {
@@ -3373,11 +3373,11 @@ def _validate_payload(payload: dict[str, Any], raw_existing: dict[str, Any]) -> 
             "heartbeat_interval_hours": max(
                 0,
                 _coerce_int(
-                    notifications.get("heartbeat_interval_hours", 2),
+                    notifications.get("heartbeat_interval_hours", 0),
                     "notifications.heartbeat_interval_hours",
                     errors,
                 )
-                or 2,
+                or 0,
             ),
             "check_updates": bool(notifications.get("check_updates", True)),
         },
@@ -3543,7 +3543,7 @@ def _render_toml(config: dict[str, Any], raw_existing: dict[str, Any]) -> str:
             "",
             "[notifications]",
             f"bark_key = {toml_string(notifications.get('bark_key', ''))}",
-            f"heartbeat_interval_hours = {notifications.get('heartbeat_interval_hours', 2)}",
+            f"heartbeat_interval_hours = {notifications.get('heartbeat_interval_hours', 0)}",
             f"check_updates = {toml_bool(notifications.get('check_updates', True))}",
             "",
             "[realtime]",
